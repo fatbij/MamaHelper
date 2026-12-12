@@ -23,7 +23,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -55,10 +59,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -72,9 +79,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
@@ -270,36 +279,18 @@ class TalkViewModel(application: Application) : AndroidViewModel(application) {
 
 class Speaker(app: Application) : TextToSpeech.OnInitListener {
     private val tts = TextToSpeech(app, this)
+    private val prefs = app.getSharedPreferences("speech", Application.MODE_PRIVATE)
     private var ready = false
-    var rate = 0.9f
+    var rate = prefs.getFloat("rate", 0.9f)
+        private set
+    // null means "Automatic": an installed male voice if there is one.
+    var voiceName: String? = prefs.getString("voice", null)
+        private set
     override fun onInit(status: Int) {
         ready = status == TextToSpeech.SUCCESS
         if (ready) {
-            tts.language = Locale.UK
-            useMaleVoice()
+            applyVoice()
             tts.setSpeechRate(rate)
-        }
-    }
-    // Android has no "gender" setting, so pick an installed offline voice whose
-    // name marks it as male (Google's en-GB male voices are gbb, gbd and rjs).
-    // If none is installed, lower the pitch of the default voice instead.
-    private fun useMaleVoice() {
-        val maleIds = listOf("gbb", "gbd", "rjs")
-        fun isMale(v: Voice): Boolean {
-            val n = v.name.lowercase()
-            return (n.contains("male") && !n.contains("female")) ||
-                maleIds.any { n.contains("-x-$it") }
-        }
-        val offline = (try { tts.voices } catch (e: Exception) { null }).orEmpty().filter {
-            it.locale.language == "en" && !it.isNetworkConnectionRequired &&
-                !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
-        }
-        val male = offline.filter { it.locale.country == "GB" }.firstOrNull(::isMale)
-            ?: offline.firstOrNull(::isMale)
-        if (male != null && tts.setVoice(male) == TextToSpeech.SUCCESS) {
-            tts.setPitch(1.0f)
-        } else {
-            tts.setPitch(0.75f)
         }
     }
     fun speak(text: String, urgent: Boolean = false) {
@@ -307,7 +298,63 @@ class Speaker(app: Application) : TextToSpeech.OnInitListener {
         tts.setSpeechRate(if (urgent) 0.9f else rate)
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "talk-board")
     }
+    fun updateRate(value: Float) {
+        rate = value
+        prefs.edit().putFloat("rate", value).apply()
+    }
+    fun updateVoice(name: String?) {
+        voiceName = name
+        prefs.edit().putString("voice", name).apply()
+        if (ready) applyVoice()
+    }
+    /** Installed English voices that work offline: British first, then male first. */
+    fun offlineVoices(): List<Voice> {
+        if (!ready) return emptyList()
+        return (try { tts.voices } catch (e: Exception) { null }).orEmpty()
+            .filter {
+                it.locale.language == "en" && !it.isNetworkConnectionRequired &&
+                    !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            }
+            .sortedWith(compareBy<Voice>({ it.locale.country != "GB" }, { !isMale(it) }, { it.name }))
+    }
+    private fun applyVoice() {
+        tts.language = Locale.UK
+        val chosen = voiceName?.let { name -> offlineVoices().firstOrNull { it.name == name } }
+        if (chosen != null && tts.setVoice(chosen) == TextToSpeech.SUCCESS) {
+            tts.setPitch(1.0f)
+        } else {
+            useMaleVoice()
+        }
+    }
+    // Android has no "gender" setting, so pick an installed offline voice whose
+    // name marks it as male (Google's en-GB male voices are gbb, gbd and rjs).
+    // If none is installed, lower the pitch of the default voice instead.
+    private fun useMaleVoice() {
+        val male = offlineVoices().firstOrNull(::isMale)
+        if (male != null && tts.setVoice(male) == TextToSpeech.SUCCESS) {
+            tts.setPitch(1.0f)
+        } else {
+            tts.setPitch(0.75f)
+        }
+    }
     fun shutdown() = tts.shutdown()
+
+    companion object {
+        private val maleIds = listOf("gbb", "gbd", "rjs")
+        fun isMale(v: Voice): Boolean {
+            val n = v.name.lowercase()
+            return (n.contains("male") && !n.contains("female")) ||
+                maleIds.any { n.contains("-x-$it") }
+        }
+        fun describe(v: Voice): String {
+            val place = v.locale.getDisplayCountry(Locale.UK).ifEmpty { v.locale.getDisplayLanguage(Locale.UK) }
+            val id = v.name.substringAfter("-x-", "").substringBefore("-").ifEmpty { v.name }
+            return buildString {
+                append(place).append(" · ").append(id)
+                if (isMale(v)) append(" · male")
+            }
+        }
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -334,6 +381,7 @@ private fun TalkBoard(speaker: Speaker, viewModel: TalkViewModel = viewModel()) 
     BackHandler(enabled = state.path.isNotEmpty()) { viewModel.back() }
     if (state.settingsOpen) {
         SettingsDialog(
+            speaker = speaker,
             onClose = { viewModel.setSettings(false) },
             onLinkWordOptionsFile = {
                 wordOptionsPicker.launch(arrayOf("text/plain", "application/json"))
@@ -342,15 +390,22 @@ private fun TalkBoard(speaker: Speaker, viewModel: TalkViewModel = viewModel()) 
     }
     Scaffold(
         topBar = {
-            Box(
+            Row(
                 modifier = Modifier.fillMaxWidth()
                     .statusBarsPadding()
                     .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.End))
-                    .padding(horizontal = 4.dp)
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Breadcrumb(
+                    nodes = viewModel.currentPathNodes(),
+                    onHome = viewModel::home,
+                    onJump = viewModel::jump,
+                    modifier = Modifier.weight(1f)
+                )
                 IconButton(
                     onClick = { viewModel.setSettings(true) },
-                    modifier = Modifier.align(Alignment.CenterEnd).size(48.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.Default.Settings, "Open edit settings")
                 }
@@ -367,8 +422,15 @@ private fun TalkBoard(speaker: Speaker, viewModel: TalkViewModel = viewModel()) 
         ) else WordGrid(
             nodes = viewModel.currentNodes(),
             state = state,
-            onSpeak = { word -> if (viewModel.acceptTap()) speaker.speak(word) },
-            onOpen = viewModel::open,
+            // A tap says the word; a word with others inside it then opens too.
+            // Both go through the same tap guard, so a quick double tap cannot
+            // open a section and then say whatever is under the finger.
+            onTap = { node ->
+                if (viewModel.acceptTap()) {
+                    speaker.speak(node.label)
+                    if (node.children.isNotEmpty()) viewModel.open(node)
+                }
+            },
             onRename = viewModel::rename,
             onDelete = viewModel::delete,
             onMove = viewModel::move,
@@ -383,8 +445,7 @@ private fun TalkBoard(speaker: Speaker, viewModel: TalkViewModel = viewModel()) 
 private fun WordGrid(
     nodes: List<WordNode>,
     state: BoardState,
-    onSpeak: (String) -> Unit,
-    onOpen: (WordNode) -> Unit,
+    onTap: (WordNode) -> Unit,
     onRename: (WordNode, String) -> Unit,
     onDelete: (WordNode) -> Unit,
     onMove: (WordNode, Int) -> Unit,
@@ -412,8 +473,7 @@ private fun WordGrid(
                     node = node,
                     editing = state.editMode,
                     shade = colourFor(state.path.firstOrNull() ?: node.id),
-                    onSpeak = onSpeak,
-                    onOpen = onOpen,
+                    onTap = onTap,
                     onRename = onRename,
                     onDelete = onDelete,
                     onMove = onMove,
@@ -437,19 +497,63 @@ private fun WordGrid(
 }
 
 @Composable
+private fun Breadcrumb(
+    nodes: List<WordNode>,
+    onHome: () -> Unit,
+    onJump: (Int) -> Unit,
+    modifier: Modifier
+) {
+    val scroll = rememberScrollState()
+    // Keep the current section in view when the trail is wider than the screen.
+    LaunchedEffect(nodes.size, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    val labels = listOf("Home") + nodes.map { it.label }
+    val sectionColour = nodes.firstOrNull()?.let { colourFor(it.id) } ?: Color(0xFF37474F)
+    Row(modifier.horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+        labels.forEachIndexed { index, label ->
+            if (index > 0) Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = Color(0xFF78909C),
+                modifier = Modifier.size(30.dp)
+            )
+            val current = index == labels.lastIndex
+            val colour = if (index == 0) Color(0xFF37474F) else sectionColour
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (current) colour else Color.Transparent)
+                    .clickable(enabled = !current) { if (index == 0) onHome() else onJump(index - 1) }
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    label,
+                    color = if (current) Color.White else colour,
+                    fontSize = 22.sp,
+                    fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WordButton(
     node: WordNode,
     editing: Boolean,
     shade: Color,
-    onSpeak: (String) -> Unit,
-    onOpen: (WordNode) -> Unit,
+    onTap: (WordNode) -> Unit,
     onRename: (WordNode, String) -> Unit,
     onDelete: (WordNode) -> Unit,
     onMove: (WordNode, Int) -> Unit,
     onAddChild: () -> Unit
 ) {
     var renaming by remember { mutableStateOf(false) }
-    var fontSize by remember(node.label) { mutableFloatStateOf(30f) }
+    var confirmingDelete by remember { mutableStateOf(false) }
+    val opens = node.children.isNotEmpty()
+    var fontSize by remember(node.label, editing, opens) { mutableFloatStateOf(30f) }
     val haptic = LocalHapticFeedback.current
     Card(
         modifier = Modifier.fillMaxWidth().height(128.dp),
@@ -457,51 +561,39 @@ private fun WordButton(
         shape = RoundedCornerShape(20.dp)
     ) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.weight(1f).fillMaxWidth().heightIn(min = 92.dp)) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.weight(if (node.children.isEmpty()) 1f else 3f)
-                        .fillMaxSize()
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onSpeak(node.label)
-                        }
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        node.label,
-                        color = Color.White,
-                        fontSize = fontSize.sp,
-                        lineHeight = (fontSize + 4f).sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { result ->
-                            if (result.hasVisualOverflow && fontSize > 14f) {
-                                fontSize -= 2f
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (node.children.isNotEmpty()) Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.weight(1f).fillMaxSize()
-                        .background(Color.Black.copy(alpha = .28f))
-                        .clickable { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onOpen(node) }
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.Default.ChevronRight,
-                            "Open ${node.label}",
-                            tint = Color.White,
-                            modifier = Modifier.size(54.dp)
-                        )
-                        Text("Open", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onTap(node)
                     }
-                }
+                    .padding(start = 8.dp, end = if (opens) 2.dp else 8.dp, top = 4.dp, bottom = 4.dp)
+            ) {
+                Text(
+                    node.label,
+                    color = Color.White,
+                    fontSize = fontSize.sp,
+                    lineHeight = (fontSize + 4f).sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result ->
+                        // Phrases may use two lines; shrink only if the text still
+                        // does not fit, or if a word would be split across lines.
+                        if (fontSize > 14f && (result.hasVisualOverflow || splitsWord(node.label, result))) {
+                            fontSize -= 2f
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                if (opens) Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = "Opens more words",
+                    tint = Color.White.copy(alpha = .85f),
+                    modifier = Modifier.size(44.dp)
+                )
             }
             if (editing) Row(
                 modifier = Modifier.fillMaxWidth().height(36.dp).background(Color.Black.copy(alpha = .2f)),
@@ -520,14 +612,45 @@ private fun WordButton(
                 IconButton(onClick = { onMove(node, 1) }, modifier = Modifier.size(34.dp)) {
                     Text("Down", color = Color.White, fontSize = 11.sp)
                 }
-                IconButton(onClick = { onDelete(node) }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { confirmingDelete = true }, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.Delete, "Delete ${node.label}", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
         }
     }
     if (renaming) WordDialog("Rename word", node.label, { value -> onRename(node, value); renaming = false }, { renaming = false })
+    if (confirmingDelete) {
+        val inside = countWords(node.children)
+        AlertDialog(
+            onDismissRequest = { confirmingDelete = false },
+            title = { Text("Delete \"${node.label}\"?") },
+            text = {
+                Text(
+                    when (inside) {
+                        0 -> "This cannot be undone."
+                        1 -> "This also deletes the 1 word inside it. This cannot be undone."
+                        else -> "This also deletes the $inside words inside it. This cannot be undone."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onDelete(node); confirmingDelete = false }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Cancel") } }
+        )
+    }
 }
+
+private fun countWords(nodes: List<WordNode>): Int = nodes.sumOf { 1 + countWords(it.children) }
+
+/** True if a line break falls inside a word rather than at a space. */
+private fun splitsWord(label: String, result: TextLayoutResult): Boolean =
+    (0 until result.lineCount - 1).any { line ->
+        val end = result.getLineEnd(line)
+        end in 1 until label.length && label[end - 1] != ' ' && label[end] != ' '
+    }
 
 @Composable
 private fun BottomBar(speaker: Speaker, viewModel: TalkViewModel) {
@@ -563,15 +686,54 @@ private fun RowScope.BottomButton(label: String, colour: Color, action: () -> Un
 
 @Composable
 private fun LetterBoard(text: String, onText: (String) -> Unit, onSpeak: () -> Unit, modifier: Modifier) {
-    val keys = ('A'..'Z').map { it.toString() }
-    Column(modifier.fillMaxSize().padding(12.dp)) {
-        Text(text, fontSize = 32.sp, modifier = Modifier.fillMaxWidth().height(64.dp), textAlign = TextAlign.Center)
-        LazyVerticalGrid(columns = GridCells.Fixed(5), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(keys) { key -> Button(onClick = { onText(text + key) }, modifier = Modifier.height(64.dp)) { Text(key, fontSize = 24.sp) } }
-            item { Button(onClick = { onText("$text ") }, modifier = Modifier.height(64.dp)) { Text("Space") } }
-            item { Button(onClick = { onText(text.dropLast(1)) }, modifier = Modifier.height(64.dp)) { Text("Delete") } }
-            item { Button(onClick = onSpeak, modifier = Modifier.height(64.dp)) { Text("Speak") } }
+    val letterColour = Color(0xFF3A506B)
+    val controlColour = Color(0xFF546E7A)
+    Column(modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFFECEFF1))
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            Text(
+                when {
+                    text.isEmpty() -> "Tap letters to spell"
+                    text.length > 40 -> "…" + text.takeLast(40)
+                    else -> text
+                },
+                color = if (text.isEmpty()) Color.Gray else Color.Black,
+                fontSize = 34.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        // Six keys per row: A–X in four rows, then Y, Z and the controls.
+        ('A'..'Z').map { it.toString() }.chunked(6).forEach { row ->
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { key -> LetterKey(key, letterColour, 34.sp) { onText(text + key) } }
+                if (row.size < 6) {
+                    LetterKey("Space", controlColour, 20.sp) { onText("$text ") }
+                    LetterKey("Delete", controlColour, 20.sp) { onText(text.dropLast(1)) }
+                    LetterKey("Clear", controlColour, 20.sp) { onText("") }
+                    LetterKey("Speak", Color(0xFF197B30), 20.sp, onSpeak)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.LetterKey(label: String, colour: Color, fontSize: TextUnit, action: () -> Unit) {
+    Button(
+        onClick = action,
+        colors = ButtonDefaults.buttonColors(containerColor = colour),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(2.dp),
+        modifier = Modifier.weight(1f).fillMaxHeight()
+    ) {
+        Text(label, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -589,6 +751,7 @@ private fun WordDialog(title: String, initial: String, confirm: (String) -> Unit
 
 @Composable
 private fun SettingsDialog(
+    speaker: Speaker,
     onClose: () -> Unit,
     onLinkWordOptionsFile: () -> Unit,
     viewModel: TalkViewModel = viewModel()
@@ -599,7 +762,7 @@ private fun SettingsDialog(
         onDismissRequest = onClose,
         title = { Text(if (state.editMode) "Edit mode" else "Unlock edit mode") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (!state.editMode) {
                     OutlinedTextField(pin, { pin = it.take(4) }, label = { Text("4-digit PIN") })
                 } else {
@@ -620,6 +783,8 @@ private fun SettingsDialog(
                         Spacer(Modifier.height(8.dp))
                         Text(it, color = MaterialTheme.colorScheme.error)
                     }
+                    Spacer(Modifier.height(16.dp))
+                    SpeechSettings(speaker)
                 }
             }
         },
@@ -632,6 +797,51 @@ private fun SettingsDialog(
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
     )
+}
+
+@Composable
+private fun SpeechSettings(speaker: Speaker) {
+    var rate by remember { mutableFloatStateOf(speaker.rate) }
+    var selected by remember { mutableStateOf(speaker.voiceName) }
+    val voices = remember { speaker.offlineVoices() }
+    fun choose(name: String?) {
+        selected = name
+        speaker.updateVoice(name)
+        speaker.speak("Hello, this is my voice")
+    }
+    Text("Speech", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+    Spacer(Modifier.height(4.dp))
+    Text("Speed: " + String.format(Locale.UK, "%.1f", rate) + " (normal is 1.0)")
+    Slider(
+        value = rate,
+        onValueChange = { rate = it },
+        valueRange = 0.5f..1.5f,
+        steps = 9,
+        onValueChangeFinished = {
+            speaker.updateRate(rate)
+            speaker.speak("This is how fast I speak")
+        }
+    )
+    Text("Voice")
+    VoiceOption("Automatic (male if installed)", selected == null) { choose(null) }
+    voices.forEach { voice ->
+        VoiceOption(Speaker.describe(voice), selected == voice.name) { choose(voice.name) }
+    }
+    if (voices.isEmpty()) Text(
+        "No offline English voices found. Install them in the tablet's text-to-speech settings.",
+        fontSize = 13.sp
+    )
+}
+
+@Composable
+private fun VoiceOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(label)
+    }
 }
 
 private fun colourFor(id: String): Color {
