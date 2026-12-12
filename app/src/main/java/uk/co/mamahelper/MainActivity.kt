@@ -422,15 +422,10 @@ private fun TalkBoard(speaker: Speaker, viewModel: TalkViewModel = viewModel()) 
         ) else WordGrid(
             nodes = viewModel.currentNodes(),
             state = state,
-            // A tap says the word; a word with others inside it then opens too.
-            // Both go through the same tap guard, so a quick double tap cannot
-            // open a section and then say whatever is under the finger.
-            onTap = { node ->
-                if (viewModel.acceptTap()) {
-                    speaker.speak(node.label)
-                    if (node.children.isNotEmpty()) viewModel.open(node)
-                }
-            },
+            // Speaking and opening share one tap guard, so a quick double tap on
+            // "Open" cannot also say whichever word lands under the finger.
+            onSpeak = { node -> if (viewModel.acceptTap()) speaker.speak(node.label) },
+            onOpen = { node -> if (viewModel.acceptTap()) viewModel.open(node) },
             onRename = viewModel::rename,
             onDelete = viewModel::delete,
             onMove = viewModel::move,
@@ -445,7 +440,8 @@ private fun TalkBoard(speaker: Speaker, viewModel: TalkViewModel = viewModel()) 
 private fun WordGrid(
     nodes: List<WordNode>,
     state: BoardState,
-    onTap: (WordNode) -> Unit,
+    onSpeak: (WordNode) -> Unit,
+    onOpen: (WordNode) -> Unit,
     onRename: (WordNode, String) -> Unit,
     onDelete: (WordNode) -> Unit,
     onMove: (WordNode, Int) -> Unit,
@@ -473,7 +469,8 @@ private fun WordGrid(
                     node = node,
                     editing = state.editMode,
                     shade = colourFor(state.path.firstOrNull() ?: node.id),
-                    onTap = onTap,
+                    onSpeak = onSpeak,
+                    onOpen = onOpen,
                     onRename = onRename,
                     onDelete = onDelete,
                     onMove = onMove,
@@ -544,7 +541,8 @@ private fun WordButton(
     node: WordNode,
     editing: Boolean,
     shade: Color,
-    onTap: (WordNode) -> Unit,
+    onSpeak: (WordNode) -> Unit,
+    onOpen: (WordNode) -> Unit,
     onRename: (WordNode, String) -> Unit,
     onDelete: (WordNode) -> Unit,
     onMove: (WordNode, Int) -> Unit,
@@ -561,39 +559,55 @@ private fun WordButton(
         shape = RoundedCornerShape(20.dp)
     ) {
         Column(Modifier.fillMaxSize()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f).fillMaxWidth()
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onTap(node)
-                    }
-                    .padding(start = 8.dp, end = if (opens) 2.dp else 8.dp, top = 4.dp, bottom = 4.dp)
-            ) {
-                Text(
-                    node.label,
-                    color = Color.White,
-                    fontSize = fontSize.sp,
-                    lineHeight = (fontSize + 4f).sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { result ->
-                        // Phrases may use two lines; shrink only if the text still
-                        // does not fit, or if a word would be split across lines.
-                        if (fontSize > 14f && (result.hasVisualOverflow || splitsWord(node.label, result))) {
-                            fontSize -= 2f
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.weight(if (opens) 2f else 1f)
+                        .fillMaxSize()
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSpeak(node)
                         }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                if (opens) Icon(
-                    Icons.Default.ChevronRight,
-                    contentDescription = "Opens more words",
-                    tint = Color.White.copy(alpha = .85f),
-                    modifier = Modifier.size(44.dp)
-                )
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        node.label,
+                        color = Color.White,
+                        fontSize = fontSize.sp,
+                        lineHeight = (fontSize + 4f).sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { result ->
+                            // Phrases may use two lines; shrink only if the text still
+                            // does not fit, or if a word would be split across lines.
+                            if (fontSize > 14f && (result.hasVisualOverflow || splitsWord(node.label, result))) {
+                                fontSize -= 2f
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (opens) Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.weight(1f).fillMaxSize()
+                        .background(Color.Black.copy(alpha = .28f))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onOpen(node)
+                        }
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            "Open ${node.label}",
+                            tint = Color.White,
+                            modifier = Modifier.size(54.dp)
+                        )
+                        Text("Open", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                }
             }
             if (editing) Row(
                 modifier = Modifier.fillMaxWidth().height(36.dp).background(Color.Black.copy(alpha = .2f)),
