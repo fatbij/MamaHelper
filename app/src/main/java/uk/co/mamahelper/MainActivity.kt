@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -702,7 +703,11 @@ private fun RowScope.BottomButton(label: String, colour: Color, action: () -> Un
 private fun LetterBoard(text: String, onText: (String) -> Unit, onSpeak: () -> Unit, modifier: Modifier) {
     val letterColour = Color(0xFF3A506B)
     val controlColour = Color(0xFF546E7A)
-    Column(modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.fillMaxSize().padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)
@@ -723,31 +728,58 @@ private fun LetterBoard(text: String, onText: (String) -> Unit, onSpeak: () -> U
                 overflow = TextOverflow.Ellipsis
             )
         }
-        // Six keys per row: A–X in four rows, then Y, Z and the controls.
-        ('A'..'Z').map { it.toString() }.chunked(6).forEach { row ->
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { key -> LetterKey(key, letterColour, 34.sp) { onText(text + key) } }
-                if (row.size < 6) {
-                    LetterKey("Space", controlColour, 20.sp) { onText("$text ") }
-                    LetterKey("Delete", controlColour, 20.sp) { onText(text.dropLast(1)) }
-                    LetterKey("Clear", controlColour, 20.sp) { onText("") }
-                    LetterKey("Speak", Color(0xFF197B30), 20.sp, onSpeak)
+        Spacer(Modifier.weight(1f))
+        // QWERTY layout, ten key-widths per row, kept to a comfortable width on tablets.
+        Column(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM").forEach { row ->
+                val side = (10 - row.length) / 2f
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (side > 0) Spacer(Modifier.weight(side))
+                    row.forEach { key ->
+                        LetterKey(key.toString(), letterColour, 26.sp) { onText(text + key) }
+                    }
+                    if (side > 0) Spacer(Modifier.weight(side))
                 }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LetterKey("Clear", controlColour, 17.sp, width = 2f) { onText("") }
+                LetterKey("Space", controlColour, 17.sp, width = 4f) { onText("$text ") }
+                LetterKey("Delete", controlColour, 17.sp, width = 2f) { onText(text.dropLast(1)) }
+                LetterKey("Speak", Color(0xFF197B30), 17.sp, width = 2f, action = onSpeak)
+            }
         }
+        Spacer(Modifier.height(4.dp))
     }
 }
 
 @Composable
-private fun RowScope.LetterKey(label: String, colour: Color, fontSize: TextUnit, action: () -> Unit) {
+private fun RowScope.LetterKey(
+    label: String,
+    colour: Color,
+    fontSize: TextUnit,
+    width: Float = 1f,
+    action: () -> Unit
+) {
     Button(
         onClick = action,
         colors = ButtonDefaults.buttonColors(containerColor = colour),
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(2.dp),
-        modifier = Modifier.weight(1f).fillMaxHeight()
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier.weight(width).height(56.dp)
     ) {
-        Text(label, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        // Shrink the label rather than cut it off on narrow screens or large font settings.
+        var scale by remember(label) { mutableFloatStateOf(1f) }
+        Text(
+            label,
+            fontSize = fontSize * scale,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            onTextLayout = { if (it.hasVisualOverflow && scale > 0.5f) scale -= 0.1f }
+        )
     }
 }
 
