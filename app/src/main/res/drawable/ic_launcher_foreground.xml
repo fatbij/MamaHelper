@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Speech bubble with sound waves. Artwork is scaled into the adaptive icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M28,32 h40 a8,8 0 0 1 8,8 v22 a8,8 0 0 1 -8,8 h-22 l-12,10 v-10 h-6 a8,8 0 0 1 -8,-8 v-22 a8,8 0 0 1 8,-8z" />
+        <path
+            android:fillColor="#1D5C63"
+            android:pathData="M34,51 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0z M44,51 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0z M54,51 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0z" />
+        <path
+            android:pathData="M79,43 q5,8 0,16"
+            android:strokeColor="#FFD166"
+            android:strokeWidth="4"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M85,38 q9,13 0,26"
+            android:strokeColor="#FFD166"
+            android:strokeWidth="4"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

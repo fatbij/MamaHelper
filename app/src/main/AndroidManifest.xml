@@ -2,6 +2,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="MamaHelper"
         android:theme="@style/Theme.TalkBoard">
         <activity
