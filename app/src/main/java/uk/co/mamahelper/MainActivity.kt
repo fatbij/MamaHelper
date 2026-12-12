@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -275,7 +276,30 @@ class Speaker(app: Application) : TextToSpeech.OnInitListener {
         ready = status == TextToSpeech.SUCCESS
         if (ready) {
             tts.language = Locale.UK
+            useMaleVoice()
             tts.setSpeechRate(rate)
+        }
+    }
+    // Android has no "gender" setting, so pick an installed offline voice whose
+    // name marks it as male (Google's en-GB male voices are gbb, gbd and rjs).
+    // If none is installed, lower the pitch of the default voice instead.
+    private fun useMaleVoice() {
+        val maleIds = listOf("gbb", "gbd", "rjs")
+        fun isMale(v: Voice): Boolean {
+            val n = v.name.lowercase()
+            return (n.contains("male") && !n.contains("female")) ||
+                maleIds.any { n.contains("-x-$it") }
+        }
+        val offline = (try { tts.voices } catch (e: Exception) { null }).orEmpty().filter {
+            it.locale.language == "en" && !it.isNetworkConnectionRequired &&
+                !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+        }
+        val male = offline.filter { it.locale.country == "GB" }.firstOrNull(::isMale)
+            ?: offline.firstOrNull(::isMale)
+        if (male != null && tts.setVoice(male) == TextToSpeech.SUCCESS) {
+            tts.setPitch(1.0f)
+        } else {
+            tts.setPitch(0.75f)
         }
     }
     fun speak(text: String, urgent: Boolean = false) {
