@@ -1,4 +1,4 @@
-# Talk Board
+# MamaHelper
 
 An offline Android tap-to-speak word board. The starting vocabulary is in
 `app/src/main/assets/words.json`; edit it before building if desired. Each item
@@ -11,6 +11,6 @@ Build an APK with `./gradlew assembleDebug`. Install
 install -r app-debug.apk`) or send that file to the tablet and open it there.
 
 To prevent accidental app switching, open Android **Settings > Security** (or
-**Security & privacy**) > **Screen pinning**, enable it, then open Talk Board,
+**Security & privacy**) > **Screen pinning**, enable it, then open MamaHelper,
 open Recents, tap its icon and select **Pin**. The tablet unlock method is
 required to unpin it.
